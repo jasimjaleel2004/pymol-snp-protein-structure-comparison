@@ -18,11 +18,11 @@ Automated PyMOL script (`pymol_structure_analysis.py`) for comparing wild-type a
 
 ## What to Change to Reuse with Your Own Data
 
-1. **Change the residue number and chain ID** (lines **67–68** in `pymol_structure_analysis.py`): Open `pymol_structure_analysis.py`, update `70` and `"A"` to match your target residue number and chain, and save the file:
+1. **Change the residue number and chain ID** (lines **81-82** in `pymol_structure_analysis.py`): Open `pymol_structure_analysis.py`, update `130` and `"A"` to match your target residue number and chain, and save the file:
    ```python
-   # Line 67
-   resi_num = int(cli_args[2]) if len(cli_args) >= 3 else 70
-   # Line 68
+   # Line 81
+   resi_num = int(cli_args[2]) if len(cli_args) >= 3 else 130
+   # Line 82
    chain_id = cli_args[3] if len(cli_args) >= 4 else "A"
    ```
 
