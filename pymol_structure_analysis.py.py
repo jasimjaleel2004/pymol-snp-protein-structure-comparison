@@ -18,62 +18,92 @@ def set_cell_background(cell, fill_color):
     tcPr.append(shd)
 
 
-def get_work_dir():
-    """Resolve script directory when available, falling back to current working directory."""
-    if "__file__" in globals() and os.path.isfile(__file__):
-        return os.path.dirname(os.path.abspath(__file__))
-    return os.getcwd()
+def resolve_path(work_dir, script_dir, file_arg):
+    """Resolve a file path against work_dir, script_dir, or common subfolders."""
+    if not file_arg:
+        return None
+    cleaned = file_arg.strip().strip('"').strip("'")
+    if os.path.isabs(cleaned) and os.path.exists(cleaned):
+        return os.path.abspath(cleaned)
+
+    candidate_dirs = [work_dir, script_dir, os.path.join(work_dir, "pdb"), os.path.join(script_dir, "pdb")]
+    for base in candidate_dirs:
+        full = os.path.abspath(os.path.join(base, cleaned))
+        if os.path.exists(full):
+            return full
+
+    return os.path.abspath(os.path.join(work_dir, cleaned))
 
 
-def resolve_pdb_files(work_dir, args):
+def resolve_pdb_files(work_dir, script_dir, args):
     """
     Resolve wild-type and mutant PDB paths from CLI args or auto-detect two .pdb files
-    in the working directory.
+    in the working directory (with fallback to script_dir).
     """
-    if len(args) >= 2:
-        wt_file = args[0] if os.path.isabs(args[0]) else os.path.join(work_dir, args[0])
-        mut_file = args[1] if os.path.isabs(args[1]) else os.path.join(work_dir, args[1])
+    if len(args) >= 2 and args[0] and args[1]:
+        wt_file = resolve_path(work_dir, script_dir, args[0])
+        mut_file = resolve_path(work_dir, script_dir, args[1])
         return wt_file, mut_file
 
-    pdb_files = sorted(glob.glob(os.path.join(work_dir, "*.pdb")))
-    if len(pdb_files) != 2:
-        found = [os.path.basename(p) for p in pdb_files]
-        raise FileNotFoundError(
-            f"Expected 2 PDB files in '{work_dir}' (or pass them as arguments), "
-            f"but found {len(pdb_files)}: {found}"
-        )
+    search_dirs = [work_dir]
+    if os.path.abspath(script_dir) != os.path.abspath(work_dir):
+        search_dirs.append(script_dir)
 
-    # Prefer a file with 'wt' or 'wild' in its name as the reference structure
-    wt_candidates = [
-        p for p in pdb_files
-        if "wt" in os.path.basename(p).lower() or "wild" in os.path.basename(p).lower()
-    ]
-    if len(wt_candidates) == 1:
-        wt_file = wt_candidates[0]
-        mut_file = [p for p in pdb_files if p != wt_file][0]
-    else:
-        wt_file, mut_file = pdb_files[0], pdb_files[1]
+    for folder in search_dirs:
+        pdb_files = sorted(glob.glob(os.path.join(folder, "*.pdb")))
+        if len(pdb_files) == 2:
+            wt_candidates = [
+                p for p in pdb_files
+                if "wt" in os.path.basename(p).lower() or "wild" in os.path.basename(p).lower()
+            ]
+            if len(wt_candidates) == 1:
+                wt_file = wt_candidates[0]
+                mut_file = [p for p in pdb_files if p != wt_file][0]
+            else:
+                wt_file, mut_file = pdb_files[0], pdb_files[1]
+            return os.path.abspath(wt_file), os.path.abspath(mut_file)
 
-    return wt_file, mut_file
+    found_work = [os.path.basename(p) for p in sorted(glob.glob(os.path.join(work_dir, "*.pdb")))]
+    raise FileNotFoundError(
+        f"Expected 2 PDB files in working directory '{work_dir}' (or pass wt.pdb and mut.pdb as arguments), "
+        f"but found {len(found_work)}: {found_work}. "
+        f"Tip: 'cd' into your PDB folder first or pass explicit paths."
+    )
 
 
-# Parse optional arguments passed via:
-# run pymol_structure_analysis.py [wt.pdb] [mut.pdb] [resi_num] [chain_id]
-cli_args = sys.argv[1:]
-work_dir = get_work_dir()
+def parse_cli_args(raw_args):
+    """
+    Extract optional [wt.pdb] [mut.pdb] [resi_num] [chain_id] [work_dir] arguments cleanly.
+    """
+    args = [a for a in raw_args if a and not a.startswith("-")]
+    wt_arg = args[0] if len(args) >= 1 else None
+    mut_arg = args[1] if len(args) >= 2 else None
+    resi_arg = int(args[2]) if len(args) >= 3 and args[2].isdigit() else 130
+    chain_arg = args[3] if len(args) >= 4 and args[3] else "A"
+    dir_arg = args[4] if len(args) >= 5 and args[4] else None
+    return wt_arg, mut_arg, resi_arg, chain_arg, dir_arg
+
+
+script_dir = os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals() else os.getcwd()
+wt_arg, mut_arg, resi_num, chain_id, dir_arg = parse_cli_args(sys.argv[1:])
+
+# Use explicit working directory if provided; otherwise honor current directory ('cd')
+work_dir = os.path.abspath(dir_arg) if dir_arg else os.path.abspath(os.getcwd())
 os.makedirs(work_dir, exist_ok=True)
 os.chdir(work_dir)
 
-wt_path, mut_path = resolve_pdb_files(work_dir, cli_args)
-resi_num = int(cli_args[2]) if len(cli_args) >= 3 else 70
-chain_id = cli_args[3] if len(cli_args) >= 4 else "A"
+wt_path, mut_path = resolve_pdb_files(work_dir, script_dir, [wt_arg, mut_arg] if (wt_arg or mut_arg) else [])
 
 if not os.path.exists(wt_path) or not os.path.exists(mut_path):
-    raise FileNotFoundError(f"Could not find PDB files:\n  WT:  {wt_path}\n  MUT: {mut_path}")
+    raise FileNotFoundError(
+        f"Could not find PDB files in '{work_dir}':\n"
+        f"  WT:  {wt_path} (exists={os.path.exists(wt_path)})\n"
+        f"  MUT: {mut_path} (exists={os.path.exists(mut_path)})"
+    )
 
 print(f"Working directory: {work_dir}")
-print(f"Wild-type PDB:     {os.path.basename(wt_path)}")
-print(f"Mutant PDB:        {os.path.basename(mut_path)}")
+print(f"Wild-type PDB:     {wt_path}")
+print(f"Mutant PDB:        {mut_path}")
 
 cmd.delete("all")
 cmd.load(wt_path, "wt")
